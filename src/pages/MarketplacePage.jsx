@@ -3,9 +3,11 @@ import { useAuth } from '../lib/AuthContext';
 import { supabase } from '../lib/supabase';
 import { Link } from 'react-router-dom';
 import { MapPin, Search, Store, Navigation } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 export default function MarketplacePage() {
     const { profile } = useAuth();
+    const { t } = useTranslation();
     const [shops, setShops] = useState([]);
     const [loading, setLoading] = useState(true);
     const [filterMode, setFilterMode] = useState('native'); // native or entire
@@ -71,13 +73,13 @@ export default function MarketplacePage() {
                             onClick={() => setFilterMode('native')}
                             className={`px-4 py-2 rounded-md font-medium transition ${filterMode === 'native' ? 'bg-white text-primary shadow-sm' : 'text-white hover:bg-white/20'}`}
                         >
-                            Native Hub
+                            {t('Native Market')}
                         </button>
                         <button
                             onClick={() => setFilterMode('entire')}
                             className={`px-4 py-2 rounded-md font-medium transition ${filterMode === 'entire' ? 'bg-white text-primary shadow-sm' : 'text-white hover:bg-white/20'}`}
                         >
-                            Global Market
+                            {t('Entire Market')}
                         </button>
                     </div>
                 </div>
@@ -88,7 +90,7 @@ export default function MarketplacePage() {
                 <div className="mb-8 relative max-w-xl mx-auto md:mx-0">
                     <input
                         type="text"
-                        placeholder="Search farm name or location..."
+                        placeholder={t('Search')}
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         className="w-full pl-12 pr-4 py-3 rounded-xl border-gray-200 shadow-sm focus:ring-primary focus:border-primary transition"
@@ -104,7 +106,7 @@ export default function MarketplacePage() {
                 ) : filteredShops.length === 0 ? (
                     <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-gray-200">
                         <Store className="mx-auto h-12 w-12 text-gray-300 mb-4" />
-                        <h3 className="text-lg font-medium text-gray-900 mb-2">No shops open here right now</h3>
+                        <h3 className="text-lg font-medium text-gray-900 mb-2">{t('No stalls found')}</h3>
                         <p className="text-gray-500 max-w-sm mx-auto">
                             {filterMode === 'native' ? "Try checking the Entire Market to see farms beyond your pincode." : "Looks like it's quiet right now. Come back later!"}
                         </p>
@@ -130,7 +132,7 @@ export default function MarketplacePage() {
                                             </p>
                                         </div>
                                         <span className="flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full bg-green-100 text-green-700 whitespace-nowrap">
-                                            Open
+                                            {t('Open for Business')}
                                         </span>
                                     </div>
                                     <div className="pb-4 text-xs font-semibold text-gray-400 flex items-center gap-1">
@@ -159,7 +161,7 @@ export default function MarketplacePage() {
                                         </div>
                                     </div>
                                     <div className="mt-6 text-primary font-medium text-sm flex items-center group-hover:underline">
-                                        Visit stall <ArrowRightIcon className="ml-1 h-4 w-4" />
+                                        {t('Visit Stall')} <ArrowRightIcon className="ml-1 h-4 w-4" />
                                     </div>
                                 </div>
                             </Link>

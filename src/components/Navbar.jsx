@@ -1,9 +1,11 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext';
 import { Sprout, LogOut, User, Store } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 
 export default function Navbar() {
     const { profile, signOut } = useAuth();
+    const { t } = useTranslation();
     const navigate = useNavigate();
 
     const handleSignOut = async () => {
@@ -19,14 +21,14 @@ export default function Navbar() {
                         <Link to="/" className="flex items-center gap-2">
                             <Sprout className="h-8 w-8 text-primary" />
                             <span className="text-xl font-bold bg-gradient-to-r from-primary to-green-600 bg-clip-text text-transparent">
-                                Digital Santhe
+                                {t('Digital Santhe')}
                             </span>
                         </Link>
                     </div>
 
                     <div className="flex items-center gap-4">
                         <Link to="/marketplace" className="text-gray-600 hover:text-primary transition font-medium">
-                            Marketplace
+                            {t('Marketplace')}
                         </Link>
 
                         {profile ? (
@@ -52,7 +54,7 @@ export default function Navbar() {
                                     to="/auth"
                                     className="text-primary font-medium hover:text-green-700 transition"
                                 >
-                                    Log in
+                                    {t('Sign In')}
                                 </Link>
                                 <Link
                                     to="/auth"
