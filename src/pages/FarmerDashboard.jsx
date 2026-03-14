@@ -12,6 +12,7 @@ export default function FarmerDashboard() {
     const [offers, setOffers] = useState([]);
     const [loading, setLoading] = useState(true);
     const [sortBy, setSortBy] = useState('recent'); // Sorting state
+    const [productFilter, setProductFilter] = useState('all'); // State for product filtering
 
     useEffect(() => {
         fetchDashboardData();
@@ -73,21 +74,28 @@ export default function FarmerDashboard() {
     const pendingOffers = offers.filter(o => o.status === 'pending');
     const pastOffers = offers.filter(o => o.status !== 'pending');
 
-    // Sort pending offers based on the selected dropdown value
-    const sortedPendingOffers = [...pendingOffers].sort((a, b) => {
-        if (sortBy === 'recent') {
-            return new Date(b.updated_at) - new Date(a.updated_at);
-        } else if (sortBy === 'price_desc') {
-            return b.offer_price - a.offer_price;
-        } else if (sortBy === 'qty_desc') {
-            return (b.product?.quantity || 0) - (a.product?.quantity || 0);
-        } else if (sortBy === 'margin_desc') {
-            const marginA = a.offer_price - (a.product?.min_price || 0);
-            const marginB = b.offer_price - (b.product?.min_price || 0);
-            return marginB - marginA;
-        }
-        return 0;
-    });
+    // DYNAMIC LIST: Only products that currently have a pending offer in the queue
+    const availableProducts = Array.from(
+        new Set(pendingOffers.map(o => o.product?.name).filter(Boolean))
+    ).sort();
+
+    // Filter and Sort pending offers based on the selected dropdown values
+    const sortedPendingOffers = [...pendingOffers]
+        .filter(o => productFilter === 'all' || o.product?.name === productFilter)
+        .sort((a, b) => {
+            if (sortBy === 'recent') {
+                return new Date(b.updated_at) - new Date(a.updated_at);
+            } else if (sortBy === 'price_desc') {
+                return b.offer_price - a.offer_price;
+            } else if (sortBy === 'qty_desc') {
+                return (b.product?.quantity || 0) - (a.product?.quantity || 0);
+            } else if (sortBy === 'margin_desc') {
+                const marginA = a.offer_price - (a.product?.min_price || 0);
+                const marginB = b.offer_price - (b.product?.min_price || 0);
+                return marginB - marginA;
+            }
+            return 0;
+        });
 
     return (
         <div className="max-w-7xl mx-auto px-4 py-8">
@@ -153,24 +161,43 @@ export default function FarmerDashboard() {
                             <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
                                 <Bell className="h-5 w-5 text-accent" /> {t('Offer Queue')}
                             </h2>
-                            <div className="flex items-center gap-2">
-                                <label className="text-sm font-semibold text-gray-600">{t('Sort by')}</label>
-                                <select
-                                    value={sortBy}
-                                    onChange={(e) => setSortBy(e.target.value)}
-                                    className="text-sm border border-gray-300 rounded-lg shadow-sm focus:border-accent focus:ring-accent font-medium text-gray-800 py-2 px-3 outline-none cursor-pointer bg-white"
-                                >
-                                    <option value="recent">{t('Recent First')}</option>
-                                    <option value="price_desc">{t('Top Price')}</option>
-                                    <option value="qty_desc">{t('High Quantity')}</option>
-                                    <option value="margin_desc">{t('Highest Margin')}</option>
-                                </select>
+                            <div className="flex flex-wrap items-center gap-3">
+                                {/* PRODUCT FILTER DROPDOWN */}
+                                <div className="flex items-center gap-2">
+                                    <label className="text-sm font-semibold text-gray-600">{t('Product')}</label>
+                                    <select
+                                        value={productFilter}
+                                        onChange={(e) => setProductFilter(e.target.value)}
+                                        className="text-sm border border-gray-300 rounded-lg shadow-sm focus:border-accent focus:ring-accent font-medium text-gray-800 py-2 px-3 outline-none cursor-pointer bg-white"
+                                    >
+                                        <option value="all">{t('All Items')}</option>
+                                        {availableProducts.map(name => (
+                                            <option key={name} value={name}>{name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                    <label className="text-sm font-semibold text-gray-600">{t('Sort by')}</label>
+                                    <select
+                                        value={sortBy}
+                                        onChange={(e) => setSortBy(e.target.value)}
+                                        className="text-sm border border-gray-300 rounded-lg shadow-sm focus:border-accent focus:ring-accent font-medium text-gray-800 py-2 px-3 outline-none cursor-pointer bg-white"
+                                    >
+                                        <option value="recent">{t('Recent First')}</option>
+                                        <option value="price_desc">{t('Top Price')}</option>
+                                        <option value="qty_desc">{t('High Quantity')}</option>
+                                        <option value="margin_desc">{t('Highest Margin')}</option>
+                                    </select>
+                                </div>
                             </div>
                         </div>
 
                         <div className="p-6">
                             {sortedPendingOffers.length === 0 ? (
-                                <div className="text-center py-10 text-gray-500">{t('No pending offers')}</div>
+                                <div className="text-center py-10 text-gray-500">
+                                    {productFilter !== 'all' ? `No offers for "${productFilter}"` : t('No pending offers')}
+                                </div>
                             ) : (
                                 <div className="space-y-4">
                                     {sortedPendingOffers.map(offer => (

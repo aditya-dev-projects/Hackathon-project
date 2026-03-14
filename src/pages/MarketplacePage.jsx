@@ -2,7 +2,7 @@
 import { useAuth } from '../lib/AuthContext';
 import { supabase } from '../lib/supabase';
 import { Link } from 'react-router-dom';
-import { MapPin, Search, Store, Navigation } from 'lucide-react';
+import { MapPin, Search, Store, Navigation, Filter } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 export default function MarketplacePage() {
@@ -12,6 +12,7 @@ export default function MarketplacePage() {
     const [loading, setLoading] = useState(true);
     const [filterMode, setFilterMode] = useState('native'); // native or entire
     const [searchQuery, setSearchQuery] = useState('');
+    const [selectedProduct, setSelectedProduct] = useState('all'); // New product filter state
 
     useEffect(() => {
         fetchShops();
@@ -23,20 +24,14 @@ export default function MarketplacePage() {
             let query = supabase
                 .from('shops')
                 .select(`
-          *,
-          farmer:users(name),
-          products(name, image_url, price)
-        `)
-                .eq('is_open', true) // Only show open shops as per requirements
+                  *,
+                  farmer:users(name),
+                  products(name, image_url, price)
+                `)
+                .eq('is_open', true)
                 .order('created_at', { ascending: false });
 
             if (filterMode === 'native' && profile?.pincode) {
-                // Native marketplace uses the user's pincode
-                // But shops don't have pincode directly, they have 'market_location'. 
-                // We will assume market_location contains the pincode, or join with users.pincode
-                // Let's filter post-fetch for flexibility or exact match if structured well.
-                // For simplicity, we just filter those where visibility is native AND location matches.
-                // Or visibility is native (meaning meant for local) vs global.
                 query = query.or(`visibility.eq.global,market_location.ilike.%${profile.pincode}%`);
             }
 
@@ -50,10 +45,23 @@ export default function MarketplacePage() {
         }
     };
 
-    const filteredShops = shops.filter(shop =>
-        shop.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        shop.market_location.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    // 1. Get unique product names from all fetched shops for the dropdown
+    const allAvailableProducts = Array.from(
+        new Set(
+            shops.flatMap(shop => shop.products?.map(p => p.name) || [])
+        )
+    ).sort();
+
+    // 2. Combined Filter Logic: Search + Product Type
+    const filteredShops = shops.filter(shop => {
+        const matchesSearch = shop.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                              shop.market_location.toLowerCase().includes(searchQuery.toLowerCase());
+        
+        const matchesProduct = selectedProduct === 'all' || 
+                               shop.products?.some(p => p.name === selectedProduct);
+
+        return matchesSearch && matchesProduct;
+    });
 
     return (
         <div className="bg-background min-h-[calc(100vh-64px)]">
@@ -86,16 +94,32 @@ export default function MarketplacePage() {
             </div>
 
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-                {/* Search */}
-                <div className="mb-8 relative max-w-xl mx-auto md:mx-0">
-                    <input
-                        type="text"
-                        placeholder={t('Search')}
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="w-full pl-12 pr-4 py-3 rounded-xl border-gray-200 shadow-sm focus:ring-primary focus:border-primary transition"
-                    />
-                    <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
+                {/* Search & Product Filter Row */}
+                <div className="flex flex-col md:flex-row gap-4 mb-8">
+                    <div className="relative flex-1">
+                        <input
+                            type="text"
+                            placeholder={t('Search by shop or location...')}
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            className="w-full pl-12 pr-4 py-3 rounded-xl border border-gray-200 shadow-sm focus:ring-primary focus:border-primary transition bg-white"
+                        />
+                        <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
+                    </div>
+
+                    <div className="relative min-w-[200px]">
+                        <select
+                            value={selectedProduct}
+                            onChange={(e) => setSelectedProduct(e.target.value)}
+                            className="w-full pl-10 pr-4 py-3 rounded-xl border border-gray-200 shadow-sm focus:ring-primary focus:border-primary transition bg-white appearance-none cursor-pointer"
+                        >
+                            <option value="all">{t('All Products')}</option>
+                            {allAvailableProducts.map(product => (
+                                <option key={product} value={product}>{product}</option>
+                            ))}
+                        </select>
+                        <Filter className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400 pointer-events-none" />
+                    </div>
                 </div>
 
                 {loading ? (
@@ -108,16 +132,12 @@ export default function MarketplacePage() {
                         <Store className="mx-auto h-12 w-12 text-gray-300 mb-4" />
                         <h3 className="text-lg font-medium text-gray-900 mb-2">{t('No stalls found')}</h3>
                         <p className="text-gray-500 max-w-sm mx-auto">
-                            {filterMode === 'native' ? "Try checking the Entire Market to see farms beyond your pincode." : "Looks like it's quiet right now. Come back later!"}
+                            {selectedProduct !== 'all' 
+                                ? `No stalls are currently selling "${selectedProduct}".` 
+                                : filterMode === 'native' 
+                                    ? "Try checking the Entire Market to see farms beyond your pincode." 
+                                    : "Looks like it's quiet right now."}
                         </p>
-                        {filterMode === 'native' && (
-                            <button
-                                onClick={() => setFilterMode('entire')}
-                                className="mt-6 text-primary font-medium hover:text-green-700"
-                            >
-                                Browse Entire Market &rarr;
-                            </button>
-                        )}
                     </div>
                 ) : (
                     <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -145,18 +165,15 @@ export default function MarketplacePage() {
                                         <p className="text-sm font-semibold text-gray-900 mb-3">On the shelfs today:</p>
                                         <div className="flex flex-wrap gap-2">
                                             {shop.products && shop.products.slice(0, 3).map((p, i) => (
-                                                <div key={i} className="bg-gray-50 border border-gray-100 px-3 py-1.5 rounded-lg text-sm flex items-center gap-2">
-                                                    <span className="text-gray-700">{p.name}</span>
-                                                    <span className="text-gray-400 text-xs font-medium">₹{p.price}</span>
+                                                <div key={i} className={`px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 border ${p.name === selectedProduct ? 'bg-primary/10 border-primary/30 text-primary' : 'bg-gray-50 border-gray-100 text-gray-700'}`}>
+                                                    <span>{p.name}</span>
+                                                    <span className="text-xs font-medium opacity-60">₹{p.price}</span>
                                                 </div>
                                             ))}
                                             {shop.products && shop.products.length > 3 && (
                                                 <div className="bg-gray-50 border border-gray-100 px-3 py-1.5 rounded-lg text-sm text-gray-500">
                                                     +{shop.products.length - 3} more
                                                 </div>
-                                            )}
-                                            {(!shop.products || shop.products.length === 0) && (
-                                                <div className="text-sm text-gray-400 italic">No products listed right now.</div>
                                             )}
                                         </div>
                                     </div>
