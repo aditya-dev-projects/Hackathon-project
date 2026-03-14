@@ -1,218 +1,300 @@
-﻿import { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/AuthContext';
-import { MessageSquare, IndianRupee, Handshake, CheckCircle } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import { Sparkles, Check, X, ArrowRight, Loader2, TrendingUp, AlertCircle } from 'lucide-react';
+
+// Initialize Gemini
+const genAI = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
 
 export default function NegotiationPage() {
-    const { id } = useParams(); // productId
+    const { id } = useParams(); // negotiation_id
     const { profile } = useAuth();
     const navigate = useNavigate();
 
-    const [product, setProduct] = useState(null);
-    const [offer, setOffer] = useState(null);
-    const [offerPrice, setOfferPrice] = useState('');
+    const [negotiation, setNegotiation] = useState(null);
     const [loading, setLoading] = useState(true);
-    const [processing, setProcessing] = useState(false);
+    
+    // AI State
+    const [isAnalyzing, setIsAnalyzing] = useState(false);
+    const [aiSuggestion, setAiSuggestion] = useState(null);
+    const [aiError, setAiError] = useState("");
+    
+    // Custom Offer State
+    const [customOffer, setCustomOffer] = useState("");
+    const [showCustomInput, setShowCustomInput] = useState(false);
 
     useEffect(() => {
-        fetchData();
-    }, [id, profile.id]);
+        fetchNegotiation();
+    }, [id]);
 
-    const fetchData = async () => {
+    const fetchNegotiation = async () => {
         try {
-            // Fetch product details
-            const { data: pData } = await supabase
-                .from('products')
-                .select(`*, shop:shops(id, name, farmer:users(name))`)
+            // Fetch negotiation with related product details
+            // Adjust the select query based on your exact Supabase schema
+            const { data, error } = await supabase
+                .from('negotiations')
+                .select(`
+                    *,
+                    product:products(id, name, price, min_price),
+                    buyer:users!buyer_id(name),
+                    farmer:users!farmer_id(name)
+                `)
                 .eq('id', id)
                 .single();
 
-            setProduct(pData);
-
-            // Check if there is an existing pending offer for this buyer/product
-            const { data: oData } = await supabase
-                .from('offers')
-                .select('*')
-                .eq('product_id', id)
-                .eq('buyer_id', profile.id)
-                .order('created_at', { ascending: false })
-                .limit(1);
-
-            if (oData && oData.length > 0) {
-                setOffer(oData[0]);
-            }
-
-            // Real-time subscription to current offer
-            const offerSub = supabase
-                .channel(`offer-${id}-${profile.id}`)
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'offers', filter: `product_id=eq.${id}` }, payload => {
-                    if (payload.new.buyer_id === profile.id) {
-                        setOffer(payload.new);
-                    }
-                })
-                .subscribe();
-
-            return () => supabase.removeChannel(offerSub);
-
+            if (error) throw error;
+            setNegotiation(data);
         } catch (err) {
-            console.error(err);
+            console.error("Error fetching negotiation:", err);
         } finally {
             setLoading(false);
         }
     };
 
-    const handleMakeOffer = async (e) => {
-        e.preventDefault();
-        const parsedPrice = parseFloat(offerPrice);
+    // STEP 3 & 4: Trigger AI Suggestion
+    const handleAISuggestion = async () => {
+        setIsAnalyzing(true);
+        setAiError("");
+        setAiSuggestion(null);
+        setShowCustomInput(false);
 
-        // Frontend validation: hidden rule check
-        // Wait, requirement: "Minimum price must not be visible to buyers. Buyer cannot offer below this value."
-        // We enforce this rule in the UI without revealing the exact price unless they guess too low.
-        if (parsedPrice < product.min_price) {
-            alert("The farmer has set a hard limit higher than your offer. Please offer a fairer price.");
-            return;
-        }
-
-        setProcessing(true);
         try {
-            if (offer && offer.status !== 'accepted') {
-                // Update existing offer flow (Countering)
-                await supabase
-                    .from('offers')
-                    .update({ offer_price: parsedPrice, status: 'pending', updated_at: new Date() })
-                    .eq('id', offer.id);
-            } else {
-                // New offer
-                await supabase
-                    .from('offers')
-                    .insert([{
-                        product_id: id,
-                        buyer_id: profile.id,
-                        shop_id: product.shop.id,
-                        offer_price: parsedPrice,
-                        status: 'pending'
-                    }]);
-            }
-            setOfferPrice('');
-            fetchData(); // Reload to get the new row
-        } catch (err) {
-            console.error(err);
-            alert('Error submitting offer');
+            const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
+            
+            const prompt = `
+                You are an AI assistant helping farmers negotiate prices with buyers.
+                
+                RULES:
+                1. Never suggest a price below the farmer's minimum price.
+                2. Try to keep the counter price closer to the farmer's original price.
+                3. Ensure the price is still attractive to the buyer.
+                4. Aim to close the deal successfully.
+
+                NEGOTIATION CONTEXT:
+                - Product: ${negotiation.product.name}
+                - Farmer Original Price: ₹${negotiation.product.price}
+                - Farmer Minimum Acceptable Price: ₹${negotiation.product.min_price}
+                - Buyer Offer Price: ₹${negotiation.current_offer}
+
+                Return strictly in JSON format:
+                {
+                    "counter_price": number,
+                    "reason": "string"
+                }
+            `;
+
+            const result = await model.generateContent(prompt);
+            const response = await result.response;
+            
+            // STEP 5: Parse Response
+            const cleanJson = response.text().replace(/```json|```/g, "").trim();
+            const suggestionData = JSON.parse(cleanJson);
+
+            setAiSuggestion(suggestionData);
+
+            // STEP 8: Store AI suggestion in Supabase for analytics (Optional)
+            await supabase.from('ai_negotiation_logs').insert([{
+                negotiation_id: id,
+                original_price: negotiation.product.price,
+                buyer_offer: negotiation.current_offer,
+                suggested_price: suggestionData.counter_price,
+                reason: suggestionData.reason
+            }]);
+
+        } catch (error) {
+            console.error("Gemini AI Error:", error);
+            // STEP 9: Error Handling
+            setAiError("AI suggestion currently unavailable.");
         } finally {
-            setProcessing(false);
+            setIsAnalyzing(false); // STEP 10: Performance / UI Unblocking
         }
     };
 
-    const proceedToCheckout = () => {
-        // Passes the offer ID or just goes to checkout since checkout pulls accepted offers
-        navigate(`/checkout/${product.id}?offer=${offer.id}`);
+    // STEP 7: Apply Counter Offer
+    const sendCounterOffer = async (price) => {
+        try {
+            const { error } = await supabase
+                .from('negotiations')
+                .update({ 
+                    current_offer: price,
+                    status: 'countered_by_farmer',
+                    last_updated_by: profile.id
+                })
+                .eq('id', id);
+
+            if (error) throw error;
+            
+            // Refresh Data
+            fetchNegotiation();
+            setAiSuggestion(null);
+            setShowCustomInput(false);
+        } catch (err) {
+            console.error("Failed to send counter offer:", err);
+            alert("Failed to send offer. Try again.");
+        }
     };
 
-    if (loading) return <div className="p-8 text-center text-gray-500">Connecting to farmer...</div>;
+    const handleAction = async (actionType) => {
+        try {
+            const { error } = await supabase
+                .from('negotiations')
+                .update({ status: actionType })
+                .eq('id', id);
+
+            if (error) throw error;
+            fetchNegotiation();
+        } catch (err) {
+            console.error(`Failed to ${actionType}:`, err);
+        }
+    };
+
+    if (loading) {
+        return <div className="flex justify-center py-20"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+    }
+
+    if (!negotiation) {
+        return <div className="text-center py-20 text-gray-500">Negotiation not found.</div>;
+    }
+
+    const isFarmer = profile?.id === negotiation.farmer_id;
+    const isActionable = negotiation.status === 'pending' || negotiation.status === 'countered_by_buyer';
 
     return (
-        <div className="min-h-[calc(100vh-64px)] bg-gray-50 py-12 px-4 flex items-center justify-center">
-            <div className="max-w-xl w-full bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden">
-
+        <div className="max-w-3xl mx-auto px-4 py-8">
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
                 {/* Header */}
-                <div className="bg-primary p-6 text-white text-center border-b-4 border-accent">
-                    <Handshake className="h-12 w-12 mx-auto mb-3 text-accent" />
-                    <h1 className="text-2xl font-bold">Live Negotiation</h1>
-                    <p className="text-green-100 font-medium">with {product.shop.farmer.name} • {product.shop.name}</p>
+                <div className="bg-gray-50 px-6 py-4 border-b border-gray-200 flex justify-between items-center">
+                    <div>
+                        <h2 className="text-xl font-bold text-gray-900">Negotiation: {negotiation.product.name}</h2>
+                        <p className="text-sm text-gray-500">Buyer: {negotiation.buyer?.name}</p>
+                    </div>
+                    <span className="px-3 py-1 bg-yellow-100 text-yellow-800 rounded-full text-xs font-bold uppercase tracking-wide">
+                        {negotiation.status.replace(/_/g, ' ')}
+                    </span>
                 </div>
 
-                <div className="p-8">
-                    <div className="flex items-center gap-4 mb-8 bg-gray-50 p-4 rounded-xl border border-gray-100">
-                        <img src={product.image_url || 'https://via.placeholder.com/60'} alt={product.name} className="h-16 w-16 object-cover rounded-lg bg-white shadow-sm" />
-                        <div>
-                            <h3 className="font-bold text-gray-900">{product.name}</h3>
-                            <p className="text-sm text-gray-500">Listed Price: <span className="font-bold text-gray-900 line-through decoration-red-500">₹{product.price}</span></p>
-                        </div>
+                {/* Offer Details */}
+                <div className="p-6 grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                    <div className="bg-gray-50 p-4 rounded-xl text-center">
+                        <p className="text-xs text-gray-500 font-medium uppercase mb-1">Listed Price</p>
+                        <p className="text-lg font-bold text-gray-900">₹{negotiation.product.price}</p>
                     </div>
+                    {isFarmer && (
+                        <div className="bg-red-50 p-4 rounded-xl text-center">
+                            <p className="text-xs text-red-500 font-medium uppercase mb-1">Your Min Price</p>
+                            <p className="text-lg font-bold text-red-700">₹{negotiation.product.min_price}</p>
+                        </div>
+                    )}
+                    <div className="bg-blue-50 p-4 rounded-xl text-center col-span-2">
+                        <p className="text-xs text-blue-500 font-medium uppercase mb-1">Buyer's Current Offer</p>
+                        <p className="text-3xl font-extrabold text-blue-700">₹{negotiation.current_offer}</p>
+                    </div>
+                </div>
 
-                    {!offer || offer.status === 'rejected' ? (
-                        <form onSubmit={handleMakeOffer} className="space-y-6">
-                            {offer && offer.status === 'rejected' && (
-                                <div className="p-4 bg-red-50 text-red-700 rounded-xl border border-red-200 font-medium text-center">
-                                    Your previous offer was rejected. Try a different amount.
+                {/* Farmer Action Panel */}
+                {isFarmer && isActionable && (
+                    <div className="px-6 pb-6">
+                        <div className="border-t border-gray-100 pt-6">
+                            <h3 className="text-sm font-bold text-gray-900 mb-4">Respond to Offer</h3>
+                            
+                            {/* Primary Actions */}
+                            <div className="flex flex-wrap gap-3 mb-6">
+                                <button 
+                                    onClick={() => handleAction('accepted')}
+                                    className="flex-1 bg-green-600 hover:bg-green-700 text-white py-3 px-4 rounded-xl font-medium flex items-center justify-center gap-2 transition"
+                                >
+                                    <Check className="h-5 w-5" /> Accept Offer
+                                </button>
+                                
+                                <button 
+                                    onClick={() => handleAction('rejected')}
+                                    className="flex-1 bg-white border border-red-200 text-red-600 hover:bg-red-50 py-3 px-4 rounded-xl font-medium flex items-center justify-center gap-2 transition"
+                                >
+                                    <X className="h-5 w-5" /> Reject Offer
+                                </button>
+
+                                {/* STEP 2: AI Suggestion Button */}
+                                <button 
+                                    onClick={handleAISuggestion}
+                                    disabled={isAnalyzing}
+                                    className="w-full md:w-auto bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white py-3 px-6 rounded-xl font-medium flex items-center justify-center gap-2 transition disabled:opacity-70 shadow-md"
+                                >
+                                    {isAnalyzing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Sparkles className="h-5 w-5" />}
+                                    {isAnalyzing ? "Analyzing Market..." : "AI Suggest Counter"}
+                                </button>
+                            </div>
+
+                            {/* Error State */}
+                            {aiError && (
+                                <div className="mb-6 p-4 bg-red-50 border border-red-100 rounded-xl flex items-start gap-3 text-red-700">
+                                    <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
+                                    <p className="text-sm">{aiError}</p>
                                 </div>
                             )}
-                            <div>
-                                <label className="block text-sm font-bold text-gray-700 mb-2">Your Offer Price (₹)</label>
-                                <div className="relative">
-                                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                                        <IndianRupee className="h-5 w-5 text-gray-400" />
-                                    </div>
-                                    <input
-                                        type="number"
-                                        required
-                                        min="1"
-                                        step="0.01"
-                                        value={offerPrice}
-                                        onChange={e => setOfferPrice(e.target.value)}
-                                        className="block w-full pl-11 pr-4 py-4 text-xl border-2 border-gray-200 rounded-xl focus:ring-0 focus:border-accent outline-none font-bold text-gray-900 transition"
-                                        placeholder="Enter fair price..."
-                                    />
-                                </div>
-                            </div>
-                            <button
-                                type="submit"
-                                disabled={processing}
-                                className="w-full bg-accent hover:bg-yellow-500 text-yellow-900 font-bold py-4 rounded-xl shadow-[0_4px_0_0_#ca8a04] hover:shadow-[0_2px_0_0_#ca8a04] hover:translate-y-[2px] transition"
-                            >
-                                {processing ? 'Sending...' : 'Send Offer to Farmer'}
-                            </button>
-                        </form>
-                    ) : offer.status === 'pending' ? (
-                        <div className="text-center py-8 space-y-4">
-                            <div className="inline-block animate-pulse p-4 rounded-full bg-yellow-50 text-accent mb-4">
-                                <MessageSquare className="h-10 w-10" />
-                            </div>
-                            <h2 className="text-xl font-bold text-gray-900">Offer Sent!</h2>
-                            <p className="text-gray-600">You offered <strong className="text-lg text-primary">₹{offer.offer_price}</strong></p>
-                            <p className="text-sm text-gray-400">Waiting for {product.shop.farmer.name} to respond...</p>
-                            <div className="mt-8 pt-6 border-t border-gray-100">
-                                <p className="text-xs text-gray-500 italic">This page updates automatically when the farmer responds.</p>
-                            </div>
-                        </div>
-                    ) : offer.status === 'counter' ? (
-                        <div className="text-center py-6 space-y-6">
-                            <div className="p-6 bg-blue-50 border border-blue-100 rounded-2xl">
-                                <h2 className="text-xl font-bold text-blue-900 mb-2">Farmer Countered!</h2>
-                                <p className="text-blue-700 mb-4">{product.shop.farmer.name} proposed a new price:</p>
-                                <div className="text-4xl font-black text-primary">₹{offer.offer_price}</div>
-                            </div>
 
-                            <form onSubmit={handleMakeOffer} className="border-t pt-6 mt-6 border-gray-100">
-                                <label className="block text-sm font-bold text-gray-700 mb-2 text-left">Counter their offer (₹)</label>
-                                <div className="relative mb-4">
-                                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                                        <IndianRupee className="h-5 w-5 text-gray-400" />
+                            {/* STEP 6: Display AI Suggestion */}
+                            {aiSuggestion && !showCustomInput && (
+                                <div className="mb-6 p-5 bg-purple-50 border border-purple-100 rounded-xl animate-in fade-in slide-in-from-top-4">
+                                    <div className="flex items-center gap-2 mb-3">
+                                        <Sparkles className="h-5 w-5 text-purple-600" />
+                                        <h4 className="font-bold text-purple-900">AI Recommendation</h4>
                                     </div>
-                                    <input type="number" required value={offerPrice} onChange={e => setOfferPrice(e.target.value)} className="block w-full pl-11 pr-4 py-3 border border-gray-300 rounded-lg outline-none focus:border-accent font-bold" placeholder="Your counter..." />
-                                </div>
-                                <div className="flex gap-3">
-                                    <button type="button" onClick={() => proceedToCheckout()} className="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg transition">Accept & Buy</button>
-                                    <button type="submit" disabled={processing} className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-3 rounded-lg transition">Counter Again</button>
-                                </div>
-                            </form>
-                        </div>
-                    ) : offer.status === 'accepted' ? (
-                        <div className="text-center py-8 space-y-4">
-                            <CheckCircle className="h-16 w-16 text-green-500 mx-auto mb-4" />
-                            <h2 className="text-2xl font-bold text-gray-900">Offer Accepted!</h2>
-                            <p className="text-gray-600">The farmer agreed to <strong className="text-xl text-primary">₹{offer.offer_price}</strong>.</p>
-                            <button
-                                onClick={proceedToCheckout}
-                                className="mt-6 w-full bg-primary hover:bg-green-700 text-white font-bold py-4 rounded-xl transition shadow-lg shadow-green-200"
-                            >
-                                Proceed to Checkout
-                            </button>
-                        </div>
-                    ) : null}
+                                    
+                                    <div className="flex items-end gap-4 mb-3">
+                                        <div>
+                                            <p className="text-xs text-purple-600 font-medium uppercase mb-1">Suggested Counter</p>
+                                            <p className="text-3xl font-extrabold text-purple-700">₹{aiSuggestion.counter_price}</p>
+                                        </div>
+                                    </div>
+                                    
+                                    <p className="text-sm text-purple-800 mb-5 bg-white/50 p-3 rounded-lg">
+                                        <span className="font-semibold">Reasoning:</span> {aiSuggestion.reason}
+                                    </p>
 
-                </div>
+                                    <div className="flex flex-wrap gap-3">
+                                        <button 
+                                            onClick={() => sendCounterOffer(aiSuggestion.counter_price)}
+                                            className="bg-purple-600 hover:bg-purple-700 text-white py-2.5 px-5 rounded-lg font-medium flex items-center gap-2 transition"
+                                        >
+                                            Use AI Counter <ArrowRight className="h-4 w-4" />
+                                        </button>
+                                        <button 
+                                            onClick={() => setShowCustomInput(true)}
+                                            className="bg-white border border-purple-200 text-purple-700 hover:bg-purple-100 py-2.5 px-5 rounded-lg font-medium transition"
+                                        >
+                                            Custom Counter
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Manual Custom Counter Input */}
+                            {(!aiSuggestion || showCustomInput) && (
+                                <div className="flex items-center gap-3">
+                                    <div className="relative flex-1">
+                                        <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-500 font-medium">₹</span>
+                                        <input 
+                                            type="number" 
+                                            placeholder="Enter your counter price..."
+                                            value={customOffer}
+                                            onChange={(e) => setCustomOffer(e.target.value)}
+                                            className="w-full pl-8 pr-4 py-3 rounded-xl border border-gray-200 focus:ring-primary focus:border-primary transition"
+                                        />
+                                    </div>
+                                    <button 
+                                        onClick={() => sendCounterOffer(customOffer)}
+                                        disabled={!customOffer || customOffer <= 0}
+                                        className="bg-gray-900 hover:bg-gray-800 text-white py-3 px-6 rounded-xl font-medium flex items-center gap-2 transition disabled:opacity-50"
+                                    >
+                                        <TrendingUp className="h-5 w-5" /> Send
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
             </div>
         </div>
     );

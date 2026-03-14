@@ -2,6 +2,7 @@ import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './lib/AuthContext';
 import Navbar from './components/Navbar';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import VoiceAssistant from './components/VoiceAssistant'; // Import the new VoiceAssistant component
 
 // Pages
 import LandingPage from './pages/LandingPage';
@@ -62,6 +63,11 @@ function App() {
               } />
             </Routes>
           </main>
+          
+          {/* Voice Assistant is placed outside <main> and <Routes> 
+            to remain persistent and visible across the entire application.
+          */}
+          <VoiceAssistant />
         </div>
       </AuthProvider>
     </Router>

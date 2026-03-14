@@ -1,18 +1,32 @@
 ﻿import { useState, useEffect } from 'react';
 import { useAuth } from '../lib/AuthContext';
 import { supabase } from '../lib/supabase';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom'; // Added useSearchParams
 import { MapPin, Search, Store, Navigation, Filter } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 export default function MarketplacePage() {
     const { profile } = useAuth();
     const { t } = useTranslation();
+    const [searchParams] = useSearchParams(); // Hook to listen for voice assistant URL changes
     const [shops, setShops] = useState([]);
     const [loading, setLoading] = useState(true);
     const [filterMode, setFilterMode] = useState('native'); // native or entire
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedProduct, setSelectedProduct] = useState('all'); // New product filter state
+
+    // Synchronize voice assistant commands with page state
+    useEffect(() => {
+        const voiceSearch = searchParams.get('search');
+        const voiceProduct = searchParams.get('product');
+
+        if (voiceSearch) {
+            setSearchQuery(voiceSearch);
+        }
+        if (voiceProduct) {
+            setSelectedProduct(voiceProduct);
+        }
+    }, [searchParams]);
 
     useEffect(() => {
         fetchShops();
@@ -58,7 +72,7 @@ export default function MarketplacePage() {
                               shop.market_location.toLowerCase().includes(searchQuery.toLowerCase());
         
         const matchesProduct = selectedProduct === 'all' || 
-                               shop.products?.some(p => p.name === selectedProduct);
+                               shop.products?.some(p => p.name.toLowerCase() === selectedProduct.toLowerCase());
 
         return matchesSearch && matchesProduct;
     });
@@ -165,7 +179,7 @@ export default function MarketplacePage() {
                                         <p className="text-sm font-semibold text-gray-900 mb-3">On the shelfs today:</p>
                                         <div className="flex flex-wrap gap-2">
                                             {shop.products && shop.products.slice(0, 3).map((p, i) => (
-                                                <div key={i} className={`px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 border ${p.name === selectedProduct ? 'bg-primary/10 border-primary/30 text-primary' : 'bg-gray-50 border-gray-100 text-gray-700'}`}>
+                                                <div key={i} className={`px-3 py-1.5 rounded-lg text-sm flex items-center gap-2 border ${p.name.toLowerCase() === selectedProduct.toLowerCase() ? 'bg-primary/10 border-primary/30 text-primary' : 'bg-gray-50 border-gray-100 text-gray-700'}`}>
                                                     <span>{p.name}</span>
                                                     <span className="text-xs font-medium opacity-60">₹{p.price}</span>
                                                 </div>
